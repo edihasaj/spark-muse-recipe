@@ -40,8 +40,46 @@ tokens. Both models got the same text. Two values are two repeats.
 | 8 | not possible | 19, 19 tok/s | not possible | 10.7, 10.7 s |
 
 Reading about 90k new tokens per session ran at 2,040 tok/s on Qwen and 1,970 tok/s on Muse. Muse slows down on
-longer prompts: its first token took 71 s at 128k tokens and 182 s at 250k. Qwen took 117 s at 244k in an
-earlier test of the same setup.
+longer prompts; see the next section. Qwen took 117 s at 244k in an earlier test of the same setup.
+
+## Long context, up to 500k tokens
+
+Run on 20 December with `bench/long_context.py`. The context is the source code of Python's standard library, with
+40 short notes hidden at even depths. All notes look alike (`queue "heron-512" retries after 48310 ms`), so a right
+answer needs the right note. Eight more notes only point to another note far away. The 500k column covers two
+different documents.
+
+| | About 250k tokens | About 500k tokens |
+| --- | ---: | ---: |
+| Find one note | 20 of 20 | 79 of 80 |
+| Follow a note to another note | 4 of 4 | 16 of 16 |
+| Say that a note does not exist | 3 of 3 | 6 of 6 |
+| List every note with its value | 20 of 20 | 75 of 80 |
+| Tool call with a value from a note | 1 of 1 | 2 of 2 |
+| First token, new prompt | 186 s | 563 s |
+| First token, next agent turn | 2.6–3.0 s | 4.4–4.9 s |
+| Writing speed, next agent turn | 27–33 tok/s | 26–28 tok/s |
+| Share of the KV cache, one session | 5.6% | 9.8% |
+
+opencode 2.5.1 and Codex each sent a prompt of more than 275,000 tokens through this setup and got the right answer.
+Both also waited 11 minutes for a first token from a test server, Codex with `stream_idle_timeout_ms = 1800000`.
+
+### One long read beside other work
+
+Three small sessions write answers and a new short request arrives every 10 seconds, while the server reads one
+new 250k prompt. `--long-prefill-token-threshold 1024` is what `scripts/run.sh` now sets. vLLM applies it only while
+other requests are present.
+
+| | No cap | Cap of 1,024 |
+| --- | ---: | ---: |
+| New request, median wait | 86 s | **3.4 s** |
+| New request, longest wait | 184 s | **5.4 s** |
+| Small sessions during the read | 2 tok/s | **3–8 tok/s** |
+| First token of the 250k prompt | 194 s | 206 s |
+
+The cap does not change the agent turns above: 26–29 tok/s at four sessions and 19–20 at eight. It has one cost. When
+eight new 86k contexts arrive at once, the median first token moves from 183 s to 351 s, because the server works on
+all of them in turn. The last one finishes at the same time, after about 350 s.
 
 ## Short coding tasks
 
@@ -71,4 +109,5 @@ Agent turns at about 40k tokens of context, four sessions:
 - The agent tasks come from one Python repository, with 16 runs per setting. Other languages and larger
   changes may behave differently.
 - Speculative decoding depends on the text. Code drafts well; free prose is slower.
+- Finding notes is easier than reasoning over 500k tokens of code. Only the first was measured.
 - Nothing here was run for days. Treat long-term stability as untested.
